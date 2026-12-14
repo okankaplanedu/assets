@@ -1,58 +1,69 @@
-/**
- * Okan Kaplan Sound Lab — Score Renderer adapter
- *
- * This is intentionally separate from MusicXML generation.
- * It renders a MusicXML string through OpenSheetMusicDisplay (OSMD).
- * The application's custom staff gutter, moving playhead and scroll-follow
- * logic remain in the host UI until their DOM contract is migrated.
- */
 
-export class ScoreRenderer {
-  constructor({ OSMD = globalThis.opensheetmusicdisplay, options = {} } = {}) {
-    if (!OSMD?.OpenSheetMusicDisplay) {
-      throw new Error("OpenSheetMusicDisplay is not available.");
-    }
-    this.OSMD = OSMD;
-    this.options = options;
-    this.instance = null;
-  }
+async function showScore(piece) {
+  const token = ++scoreToken;
 
-  async render(container, musicXML) {
-    if (!(container instanceof Element)) {
-      throw new TypeError("render() requires a score container Element.");
-    }
-    if (typeof musicXML !== "string" || !musicXML.includes("<score-partwise")) {
-      throw new TypeError("render() requires valid MusicXML score-partwise text.");
+  scoreReady = false;
+  lastCursorBeat = -1;
+  userZoomed = false;
+  measureBounds = [];
+  beatXTable = [];
+
+  $('staffGutter').classList.remove('ready');
+
+  const holder = $('score');
+  holder.innerHTML = '';
+  $('scoreState').textContent = 'LOADING SCORE';
+
+  try {
+    const modules = window.OKAN_SOUND_MODULES;
+
+    if (!modules) {
+      throw new Error('GitHub modules not loaded.');
     }
 
-    this.instance = new this.OSMD.OpenSheetMusicDisplay(container, {
-      autoResize: false,
-      backend: "svg",
-      drawingParameters: "compact",
-      renderSingleHorizontalStaffline: true,
-      drawPartNames: false,
-      drawTitle: false,
-      drawSubtitle: false,
-      drawComposer: false,
-      drawCredits: false,
-      ...this.options
-    });
+    if (typeof modules.createMusicXML !== 'function') {
+      throw new Error('createMusicXML unavailable.');
+    }
 
-    await this.instance.load(musicXML);
-    this.instance.render();
-    this.instance.cursor?.hide();
-    return this.instance;
-  }
+    if (typeof modules.ScoreRenderer !== 'function') {
+      throw new Error('ScoreRenderer unavailable.');
+    }
 
-  setZoom(value) {
-    if (!this.instance) throw new Error("Render a score before setting zoom.");
-    if (!Number.isFinite(value) || value <= 0) throw new RangeError("Zoom must be positive.");
-    this.instance.Zoom = value;
-    this.instance.render();
-  }
+    if (typeof opensheetmusicdisplay === 'undefined') {
+      throw new Error('OSMD unavailable.');
+    }
 
-  clear(container) {
-    this.instance = null;
-    if (container instanceof Element) container.replaceChildren();
+    if (!scoreRenderer) {
+      scoreRenderer = new modules.ScoreRenderer({
+        OSMD: opensheetmusicdisplay
+      });
+    }
+
+    const xml = modules.createMusicXML(piece);
+
+    osmd = await scoreRenderer.render(holder, xml);
+
+    if (token !== scoreToken) return;
+
+    fitScoreToHeight(piece);
+
+    scoreReady = true;
+
+    rebuildGutter();
+    rebuildMeasureMap();
+
+    $('playheadLine').classList.add('active');
+
+    followScore(0, true);
+
+    $('scoreState').textContent = 'MUSICXML · SVG';
+
+  } catch (error) {
+    console.error('Score generation:', error);
+
+    if (token === scoreToken) {
+      scoreReady = false;
+      $('scoreState').textContent = 'SCORE ERROR';
+    }
   }
 }
